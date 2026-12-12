@@ -3,6 +3,9 @@ import "./AdminPanel.css";
 
 const LOW_STOCK_LIMIT = 5;
 
+const CLOUD_NAME = "gevi6d9w";
+const UPLOAD_PRESET = "all_in_one_products";
+
 function AdminPanel({
   products = [],
   setProducts,
@@ -27,6 +30,10 @@ function AdminPanel({
   const [salesPeriod, setSalesPeriod] = useState("7days");
   const [formError, setFormError] = useState("");
 
+  const [selectedImageFile, setSelectedImageFile] = useState(null);
+  const [selectedImagePreview, setSelectedImagePreview] = useState("");
+  const [uploadingImage, setUploadingImage] = useState(false);
+
   const [formData, setFormData] = useState({
     name: "",
     price: "",
@@ -43,8 +50,7 @@ function AdminPanel({
     storeName: "All In One Store",
     whatsapp: "03085360901",
     currency: "Rs.",
-    storeDescription:
-      "Your one-stop destination for quality products."
+    storeDescription: "Your one-stop destination for quality products."
   };
 
   const [settings, setSettings] = useState(() => {
@@ -61,14 +67,23 @@ function AdminPanel({
 
   useEffect(() => {
     try {
-      localStorage.setItem(
-        "allInOneSettings",
-        JSON.stringify(settings)
-      );
+      localStorage.setItem("allInOneSettings", JSON.stringify(settings));
     } catch (error) {
       console.error("Settings save error:", error);
     }
   }, [settings]);
+
+  useEffect(() => {
+    if (!selectedImageFile) {
+      setSelectedImagePreview("");
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(selectedImageFile);
+    setSelectedImagePreview(previewUrl);
+
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [selectedImageFile]);
 
   const menuItems = [
     { name: "Dashboard", icon: "▦" },
@@ -177,6 +192,7 @@ function AdminPanel({
 
   const lowStockProducts = products.filter((product) => {
     const stock = Number(product.stock);
+
     return (
       product.stock !== undefined &&
       product.stock !== null &&
@@ -276,6 +292,7 @@ function AdminPanel({
       getOrderItems(order).forEach((item) => {
         const name = item.name || item.productName || "Product";
         const key = item.productId || name;
+
         const existing = productMap.get(key) || {
           name,
           quantity: 0,
@@ -283,6 +300,7 @@ function AdminPanel({
         };
 
         existing.quantity += Number(item.quantity || 0);
+
         existing.revenue += Number(
           item.itemTotal ??
           Number(item.price || 0) * Number(item.quantity || 0)
@@ -304,6 +322,7 @@ function AdminPanel({
       const phone = getCustomerPhone(order).trim();
       const name = getCustomerName(order);
       const location = getCustomerLocation(order);
+
       const key = phone !== "—"
         ? phone
         : `${name}-${location}`;
@@ -333,8 +352,7 @@ function AdminPanel({
 
       if (
         date &&
-        (!customer.lastOrderDate ||
-          date > customer.lastOrderDate)
+        (!customer.lastOrderDate || date > customer.lastOrderDate)
       ) {
         customer.lastOrderDate = date;
       }
@@ -385,6 +403,9 @@ function AdminPanel({
       isAvailable: true
     });
 
+    setSelectedImageFile(null);
+    setSelectedImagePreview("");
+    setUploadingImage(false);
     setEditingId(null);
     setFormError("");
   };
@@ -398,7 +419,72 @@ function AdminPanel({
     }));
   };
 
-  const handleSubmitProduct = (event) => {
+  const uploadProductImage = async (file) => {
+    const allowedTypes = [
+      "image/jpeg",
+      "image/png",
+      "image/webp"
+    ];
+
+    if (!allowedTypes.includes(file.type)) {
+      throw new Error("Only JPG, PNG and WEBP images are allowed.");
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      throw new Error("Image size must be less than 5 MB.");
+    }
+
+    const uploadData = new FormData();
+    uploadData.append("file", file);
+    uploadData.append("upload_preset", UPLOAD_PRESET);
+
+    const response = await fetch(
+      `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`,
+      {
+        method: "POST",
+        body: uploadData
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.secure_url) {
+      throw new Error(
+        result.error?.message || "Image upload failed. Please try again."
+      );
+    }
+
+    return result.secure_url;
+  };
+
+  const handleImageFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+
+    if (!file) return;
+
+    const allowedTypes = [
+      "image/jpeg",
+      "image/png",
+      "image/webp"
+    ];
+
+    if (!allowedTypes.includes(file.type)) {
+      setFormError("Only JPG, PNG and WEBP images are allowed.");
+      event.target.value = "";
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setFormError("Image size must be less than 5 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setSelectedImageFile(file);
+    setFormError("");
+  };
+
+  const handleSubmitProduct = async (event) => {
     event.preventDefault();
     setFormError("");
 
@@ -438,7 +524,7 @@ function AdminPanel({
       return;
     }
 
-    if (image) {
+    if (image && !selectedImageFile) {
       try {
         const parsedUrl = new URL(image);
 
@@ -464,19 +550,32 @@ function AdminPanel({
       return;
     }
 
-    const productData = {
-      name,
-      price,
-      category: formData.category,
-      brand,
-      description,
-      image,
-      sku,
-      stock,
-      isAvailable: Boolean(formData.isAvailable)
-    };
+    if (!selectedImageFile && !image && editingId === null) {
+      setFormError("Please choose a product image or enter an image URL.");
+      return;
+    }
+
+    setUploadingImage(true);
 
     try {
+      let finalImageUrl = image;
+
+      if (selectedImageFile) {
+        finalImageUrl = await uploadProductImage(selectedImageFile);
+      }
+
+      const productData = {
+        name,
+        price,
+        category: formData.category,
+        brand,
+        description,
+        image: finalImageUrl,
+        sku,
+        stock,
+        isAvailable: Boolean(formData.isAvailable)
+      };
+
       if (editingId !== null) {
         setProducts((previous) =>
           previous.map((product) =>
@@ -499,7 +598,12 @@ function AdminPanel({
       setActivePage("Products");
     } catch (error) {
       console.error("Product save error:", error);
-      setFormError("Unable to save product. Please try again.");
+
+      setFormError(
+        error.message || "Unable to save product. Please try again."
+      );
+    } finally {
+      setUploadingImage(false);
     }
   };
 
@@ -516,8 +620,10 @@ function AdminPanel({
       isAvailable: product.isAvailable !== false
     });
 
-    setEditingId(getProductKey(product));
+    setSelectedImageFile(null);
+    setSelectedImagePreview("");
     setFormError("");
+    setEditingId(getProductKey(product));
     setActivePage("Add Product");
   };
 
@@ -527,9 +633,7 @@ function AdminPanel({
     const key = getProductKey(product);
 
     setProducts((previous) =>
-      previous.filter(
-        (item) => getProductKey(item) !== key
-      )
+      previous.filter((item) => getProductKey(item) !== key)
     );
 
     if (editingId === key) resetForm();
@@ -541,9 +645,7 @@ function AdminPanel({
         getProductKey(item) === getProductKey(product)
           ? {
               ...item,
-              isAvailable: item.isAvailable === false
-                ? true
-                : false
+              isAvailable: item.isAvailable === false ? true : false
             }
           : item
       )
@@ -596,13 +698,15 @@ function AdminPanel({
         )
       );
 
-      setProducts((previous) =>
-        previous.map((product) =>
-          product.category === editingCategory
-            ? { ...product, category: cleanName }
-            : product
-        )
-      );
+      if (typeof setProducts === "function") {
+        setProducts((previous) =>
+          previous.map((product) =>
+            product.category === editingCategory
+              ? { ...product, category: cleanName }
+              : product
+          )
+        );
+      }
     } else {
       setCategories((previous) => [...previous, cleanName]);
     }
@@ -690,18 +794,18 @@ function AdminPanel({
         '"': "&quot;",
         "'": "&#39;"
       };
+
       return entities[character];
     });
   }
+
   const handlePrintInvoice = (order) => {
     const items = getOrderItems(order);
 
     const rows = items.map((item) => {
       const quantity = Number(item.quantity || 0);
       const price = Number(item.price || 0);
-      const subtotal = Number(
-        item.itemTotal ?? price * quantity
-      );
+      const subtotal = Number(item.itemTotal ?? price * quantity);
 
       return `
         <tr>
@@ -989,7 +1093,9 @@ function AdminPanel({
                 </div>
                 <h3>{lowStockProducts.length}</h3>
                 <p>Low Stock Products</p>
-                <small className="stat-note">Stock at or below {LOW_STOCK_LIMIT}</small>
+                <small className="stat-note">
+                  Stock at or below {LOW_STOCK_LIMIT}
+                </small>
               </div>
 
               <div className="stat-card">
@@ -1030,9 +1136,7 @@ function AdminPanel({
 
                   <select
                     value={salesPeriod}
-                    onChange={(event) =>
-                      setSalesPeriod(event.target.value)
-                    }
+                    onChange={(event) => setSalesPeriod(event.target.value)}
                     aria-label="Sales report period"
                   >
                     <option value="7days">Last 7 Days</option>
@@ -1041,20 +1145,20 @@ function AdminPanel({
                   </select>
                 </div>
 
-                <div className={`sales-chart ${
-                  salesPeriod === "30days" ? "sales-chart-month" : ""
-                } ${
-                  salesPeriod === "12months" ? "sales-chart-year" : ""
-                }`}>
+                <div
+                  className={`sales-chart ${
+                    salesPeriod === "30days" ? "sales-chart-month" : ""
+                  } ${
+                    salesPeriod === "12months" ? "sales-chart-year" : ""
+                  }`}
+                >
                   {salesChartData.map((day, index) => (
                     <div
                       className="chart-column"
                       key={`${day.label}-${index}`}
                     >
                       <div className="chart-value">
-                        {day.amount > 0
-                          ? formatPrice(day.amount)
-                          : "—"}
+                        {day.amount > 0 ? formatPrice(day.amount) : "—"}
                       </div>
 
                       <div className="chart-bar-area">
@@ -1062,10 +1166,7 @@ function AdminPanel({
                           className="chart-bar"
                           style={{
                             height: day.amount > 0
-                              ? `${Math.max(
-                                  (day.amount / maxSales) * 100,
-                                  5
-                                )}%`
+                              ? `${Math.max((day.amount / maxSales) * 100, 5)}%`
                               : "0%"
                           }}
                           title={`Rs. ${formatPrice(day.amount)}`}
@@ -1147,6 +1248,7 @@ function AdminPanel({
                     <h3>Low Stock Alerts</h3>
                     <p>Products that need stock attention</p>
                   </div>
+
                   <button
                     type="button"
                     className="view-all-button"
@@ -1278,9 +1380,7 @@ function AdminPanel({
               <input
                 type="search"
                 value={productSearch}
-                onChange={(event) =>
-                  setProductSearch(event.target.value)
-                }
+                onChange={(event) => setProductSearch(event.target.value)}
                 placeholder="Search name, brand, category or SKU..."
                 aria-label="Search products"
               />
@@ -1332,10 +1432,7 @@ function AdminPanel({
                         </p>
 
                         <p>
-                          Stock:{" "}
-                          <strong>
-                            {hasStock ? stock : "Not tracked"}
-                          </strong>
+                          Stock: <strong>{hasStock ? stock : "Not tracked"}</strong>
                         </p>
 
                         <p>
@@ -1374,9 +1471,7 @@ function AdminPanel({
                         <button
                           type="button"
                           className="availability-button"
-                          onClick={() =>
-                            handleToggleAvailability(product)
-                          }
+                          onClick={() => handleToggleAvailability(product)}
                         >
                           {product.isAvailable === false
                             ? "Make Available"
@@ -1390,7 +1485,6 @@ function AdminPanel({
             )}
           </section>
         )}
-
         {activePage === "Add Product" && (
           <section className="admin-form-page">
             <div className="dashboard-welcome">
@@ -1489,7 +1583,9 @@ function AdminPanel({
                   step="1"
                   required
                 />
-                <small>Enter the number of units currently in stock.</small>
+                <small>
+                  Enter the number of units currently in stock.
+                </small>
               </div>
 
               <div className="admin-form-group full-width">
@@ -1505,7 +1601,9 @@ function AdminPanel({
               </div>
 
               <div className="admin-form-group full-width">
-                <label htmlFor="product-description">Product Description</label>
+                <label htmlFor="product-description">
+                  Product Description
+                </label>
                 <textarea
                   id="product-description"
                   name="description"
@@ -1519,7 +1617,45 @@ function AdminPanel({
               </div>
 
               <div className="admin-form-group full-width">
-                <label htmlFor="product-image">Product Image URL</label>
+                <label htmlFor="product-image-file">
+                  Choose Product Image
+                </label>
+
+                <input
+                  id="product-image-file"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleImageFileChange}
+                  disabled={uploadingImage}
+                  style={{
+                    display: "block",
+                    visibility: "visible",
+                    opacity: 1,
+                    width: "100%",
+                    padding: "14px",
+                    cursor: "pointer"
+                  }}
+                />
+
+                <small>
+                  Select an image from your phone gallery or computer.
+                  JPG, PNG or WEBP. Maximum 5 MB.
+                </small>
+              </div>
+
+              {selectedImageFile && (
+                <div className="admin-form-group full-width">
+                  <p>
+                    Selected Image: <strong>{selectedImageFile.name}</strong>
+                  </p>
+                </div>
+              )}
+
+              <div className="admin-form-group full-width">
+                <label htmlFor="product-image">
+                  Or Use Product Image URL
+                </label>
+
                 <input
                   id="product-image"
                   type="url"
@@ -1527,17 +1663,20 @@ function AdminPanel({
                   value={formData.image}
                   onChange={handleInputChange}
                   placeholder="https://example.com/product-image.jpg"
+                  disabled={uploadingImage}
                 />
+
                 <small>
-                  Use a publicly accessible image URL.
+                  If you select a file, that image will be uploaded instead
+                  of this URL.
                 </small>
               </div>
 
-              {formData.image && (
+              {(selectedImagePreview || formData.image) && (
                 <div className="admin-image-preview">
                   <p>Image Preview</p>
                   <img
-                    src={formData.image}
+                    src={selectedImagePreview || formData.image}
                     alt="Product preview"
                     onError={(event) => {
                       event.currentTarget.style.display = "none";
@@ -1555,14 +1694,29 @@ function AdminPanel({
                 </div>
               )}
 
+              {uploadingImage && (
+                <div className="full-width">
+                  <p>Uploading image and saving product. Please wait...</p>
+                </div>
+              )}
+
               <div className="admin-form-actions full-width">
-                <button type="submit" className="save-product-button">
-                  {editingId !== null ? "Update Product" : "Save Product"}
+                <button
+                  type="submit"
+                  className="save-product-button"
+                  disabled={uploadingImage}
+                >
+                  {uploadingImage
+                    ? "Uploading Image..."
+                    : editingId !== null
+                      ? "Update Product"
+                      : "Save Product"}
                 </button>
 
                 <button
                   type="button"
                   className="cancel-product-button"
+                  disabled={uploadingImage}
                   onClick={() => {
                     resetForm();
                     setActivePage("Products");
@@ -1665,13 +1819,12 @@ function AdminPanel({
                       {filteredOrders.map((order) => (
                         <Fragment key={order.id}>
                           <tr>
-                            <td>
-                              <strong>{getCustomerName(order)}</strong>
-                            </td>
+                            <td><strong>{getCustomerName(order)}</strong></td>
                             <td>{getCustomerPhone(order)}</td>
                             <td>{getCustomerLocation(order)}</td>
                             <td>{formatDate(getOrderDate(order))}</td>
                             <td>Rs. {formatPrice(getOrderTotal(order))}</td>
+
                             <td>
                               <select
                                 value={getOrderStatus(order)}
@@ -1696,6 +1849,7 @@ function AdminPanel({
                                 <option value="cancelled">Cancelled</option>
                               </select>
                             </td>
+
                             <td>
                               <button
                                 type="button"
@@ -1717,6 +1871,7 @@ function AdminPanel({
                                 <div className="order-details-panel">
                                   <div className="section-header">
                                     <h4>Order Details</h4>
+
                                     <button
                                       type="button"
                                       className="view-all-button"
@@ -1727,11 +1882,25 @@ function AdminPanel({
                                   </div>
 
                                   <div className="order-customer-details">
-                                    <p><strong>Customer:</strong> {getCustomerName(order)}</p>
-                                    <p><strong>Phone:</strong> {getCustomerPhone(order)}</p>
-                                    <p><strong>Location:</strong> {getCustomerLocation(order)}</p>
-                                    <p><strong>Order Date:</strong> {formatDateTime(order)}</p>
-                                    <p><strong>Order ID:</strong> {order.id}</p>
+                                    <p>
+                                      <strong>Customer:</strong>{" "}
+                                      {getCustomerName(order)}
+                                    </p>
+                                    <p>
+                                      <strong>Phone:</strong>{" "}
+                                      {getCustomerPhone(order)}
+                                    </p>
+                                    <p>
+                                      <strong>Location:</strong>{" "}
+                                      {getCustomerLocation(order)}
+                                    </p>
+                                    <p>
+                                      <strong>Order Date:</strong>{" "}
+                                      {formatDateTime(order)}
+                                    </p>
+                                    <p>
+                                      <strong>Order ID:</strong> {order.id}
+                                    </p>
                                   </div>
 
                                   <h4>Ordered Products</h4>
@@ -1750,6 +1919,7 @@ function AdminPanel({
                                             <th>Subtotal</th>
                                           </tr>
                                         </thead>
+
                                         <tbody>
                                           {getOrderItems(order).map((item, index) => {
                                             const quantity = Number(item.quantity || 0);
@@ -1765,7 +1935,9 @@ function AdminPanel({
                                                   `${item.name}-${index}`
                                                 }
                                               >
-                                                <td>{item.name || item.productName || "Product"}</td>
+                                                <td>
+                                                  {item.name || item.productName || "Product"}
+                                                </td>
                                                 <td>{item.brand || "—"}</td>
                                                 <td>Rs. {formatPrice(price)}</td>
                                                 <td>{quantity}</td>
@@ -1780,7 +1952,9 @@ function AdminPanel({
 
                                   <div className="order-total-line">
                                     <span>Order Total</span>
-                                    <strong>Rs. {formatPrice(getOrderTotal(order))}</strong>
+                                    <strong>
+                                      Rs. {formatPrice(getOrderTotal(order))}
+                                    </strong>
                                   </div>
                                 </div>
                               </td>
@@ -1803,12 +1977,16 @@ function AdminPanel({
                 <h1>Manage Categories</h1>
                 <p>Add, rename and manage store categories.</p>
               </div>
+
               <span className="connection-label">
                 {categories.length} Categories
               </span>
             </div>
 
-            <form className="admin-category-form" onSubmit={handleSaveCategory}>
+            <form
+              className="admin-category-form"
+              onSubmit={handleSaveCategory}
+            >
               <div className="admin-form-group">
                 <label htmlFor="category-name">Category Name</label>
                 <input
@@ -1863,6 +2041,7 @@ function AdminPanel({
                     >
                       Edit
                     </button>
+
                     <button
                       type="button"
                       className="delete-product-button"
@@ -1891,6 +2070,7 @@ function AdminPanel({
                 <h1>Manage Customers</h1>
                 <p>Customer profiles and purchase history.</p>
               </div>
+
               <span className="connection-label">
                 {customers.length} Customers
               </span>
@@ -1902,11 +2082,13 @@ function AdminPanel({
                 <h3>{customers.length}</h3>
                 <p>Total Customers</p>
               </div>
+
               <div className="stat-card">
                 <div className="stat-icon">▤</div>
                 <h3>{orders.length}</h3>
                 <p>Total Orders</p>
               </div>
+
               <div className="stat-card">
                 <div className="stat-icon">◉</div>
                 <h3>Rs. {formatPrice(deliveredRevenue)}</h3>
@@ -1931,6 +2113,7 @@ function AdminPanel({
                     <h3>Customer Profile</h3>
                     <p>Customer information and order history</p>
                   </div>
+
                   <button
                     type="button"
                     className="view-all-button"
@@ -1944,9 +2127,18 @@ function AdminPanel({
                   <p><strong>Name:</strong> {selectedCustomer.name}</p>
                   <p><strong>Phone:</strong> {selectedCustomer.phone}</p>
                   <p><strong>Location:</strong> {selectedCustomer.location}</p>
-                  <p><strong>Total Orders:</strong> {selectedCustomer.totalOrders}</p>
-                  <p><strong>Delivered Spending:</strong> Rs. {formatPrice(selectedCustomer.totalSpent)}</p>
-                  <p><strong>Last Order:</strong> {formatDate(selectedCustomer.lastOrderDate)}</p>
+                  <p>
+                    <strong>Total Orders:</strong>{" "}
+                    {selectedCustomer.totalOrders}
+                  </p>
+                  <p>
+                    <strong>Delivered Spending:</strong>{" "}
+                    Rs. {formatPrice(selectedCustomer.totalSpent)}
+                  </p>
+                  <p>
+                    <strong>Last Order:</strong>{" "}
+                    {formatDate(selectedCustomer.lastOrderDate)}
+                  </p>
                 </div>
 
                 <h3 className="customer-history-title">Purchase History</h3>
@@ -1963,6 +2155,7 @@ function AdminPanel({
                         <th>Invoice</th>
                       </tr>
                     </thead>
+
                     <tbody>
                       {selectedCustomer.orders.map((order) => (
                         <tr key={order.id}>
@@ -1971,7 +2164,9 @@ function AdminPanel({
                           <td>{getOrderItems(order).length}</td>
                           <td>Rs. {formatPrice(getOrderTotal(order))}</td>
                           <td>
-                            <span className={`order-status ${getOrderStatus(order)}`}>
+                            <span
+                              className={`order-status ${getOrderStatus(order)}`}
+                            >
                               {getOrderStatus(order)}
                             </span>
                           </td>
@@ -2022,6 +2217,7 @@ function AdminPanel({
                           <th>Profile</th>
                         </tr>
                       </thead>
+
                       <tbody>
                         {filteredCustomers.map((customer) => (
                           <tr key={customer.id}>
@@ -2057,6 +2253,7 @@ function AdminPanel({
                 <h1>Store Settings</h1>
                 <p>Manage your basic store information.</p>
               </div>
+
               <span className="connection-label">Local Settings</span>
             </div>
 
@@ -2107,7 +2304,9 @@ function AdminPanel({
               </div>
 
               <div className="admin-form-group full-width">
-                <label htmlFor="setting-description">Store Description</label>
+                <label htmlFor="setting-description">
+                  Store Description
+                </label>
                 <textarea
                   id="setting-description"
                   name="storeDescription"
