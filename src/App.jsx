@@ -13,7 +13,9 @@ import {
   writeBatch,
   addDoc,
   updateDoc,
-  serverTimestamp
+  serverTimestamp,
+  query,
+  where
 } from 'firebase/firestore'
 
 import { auth, db } from './firebase'
@@ -40,6 +42,33 @@ const initialCategories = [
   'Sports & Fitness',
   'Stationery & Office'
 ]
+
+// Category Background Images
+const categoryBannerImages = {
+  'Electronics':
+    'https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&fit=crop&w=1600&q=80',
+
+  'Home Appliances':
+    'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?auto=format&fit=crop&w=1600&q=80',
+
+  'Fashion & Clothing':
+    'https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&w=1600&q=80',
+
+  'Home & Kitchen':
+    'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1600&q=80',
+
+  'Computer & Accessories':
+    'https://images.unsplash.com/photo-1498050108023-c5249f4df085?auto=format&fit=crop&w=1600&q=80',
+
+  'Beauty & Personal Care':
+    'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&w=1600&q=80',
+
+  'Sports & Fitness':
+    'https://images.unsplash.com/photo-1461896836934-ffe607ba8211?auto=format&fit=crop&w=1600&q=80',
+
+  'Stationery & Office':
+    'https://images.unsplash.com/photo-1455390582262-044cdead277a?auto=format&fit=crop&w=1600&q=80'
+}
 
 // Initial Products
 const initialProducts = [
@@ -115,7 +144,7 @@ function App() {
     }
   })
 
-  // Firestore synchronization
+  // Firestore Synchronization
   const [productsReady, setProductsReady] = useState(false)
   const [categoriesReady, setCategoriesReady] = useState(false)
   const [ordersLoading, setOrdersLoading] = useState(true)
@@ -130,6 +159,19 @@ function App() {
   const [cart, setCart] = useState([])
   const [showCart, setShowCart] = useState(false)
   const [selectedCategory, setSelectedCategory] = useState(null)
+
+  // Product Details Popup
+  const [selectedProduct, setSelectedProduct] = useState(null)
+
+  // Customer Reviews
+  const [reviews, setReviews] = useState([])
+  const [reviewsLoading, setReviewsLoading] = useState(false)
+  const [reviewName, setReviewName] = useState('')
+  const [reviewComment, setReviewComment] = useState('')
+  const [reviewRating, setReviewRating] = useState(5)
+  const [reviewSubmitting, setReviewSubmitting] = useState(false)
+  const [reviewError, setReviewError] = useState('')
+  const [reviewSuccess, setReviewSuccess] = useState('')
 
   // Order Modal
   const [showOrderModal, setShowOrderModal] = useState(false)
@@ -170,9 +212,11 @@ function App() {
 
       if (credential.user.uid !== ADMIN_UID) {
         await signOut(auth)
+
         setLoginError(
           'Access denied. This account is not an authorized admin.'
         )
+
         return
       }
 
@@ -201,6 +245,7 @@ function App() {
   const handleAdminLogout = async () => {
     try {
       await signOut(auth)
+
       setCurrentPage('home')
       setLoginError('')
       setLoginPassword('')
@@ -316,7 +361,6 @@ function App() {
         const batch = writeBatch(db)
         const newIds = products.map((product) => String(product.id))
 
-        // Save or update products
         products.forEach((product) => {
           const productId = String(product.id)
           const productRef = doc(db, 'products', productId)
@@ -327,7 +371,6 @@ function App() {
           })
         })
 
-        // Remove deleted products
         productDocumentIds.current.forEach((oldId) => {
           if (!newIds.includes(oldId)) {
             batch.delete(doc(db, 'products', oldId))
@@ -538,6 +581,136 @@ function App() {
     })
   }
 
+  // Load Reviews for Selected Product
+  useEffect(() => {
+    if (!selectedProduct) {
+      setReviews([])
+      setReviewsLoading(false)
+      return
+    }
+
+    setReviewsLoading(true)
+    setReviewError('')
+    setReviewSuccess('')
+
+    const productId = String(selectedProduct.id)
+
+    const reviewsQuery = query(
+      collection(db, 'reviews'),
+      where('productId', '==', productId)
+    )
+
+    const unsubscribe = onSnapshot(
+      reviewsQuery,
+      (snapshot) => {
+        const productReviews = snapshot.docs.map((item) => ({
+          ...item.data(),
+          id: item.id
+        }))
+
+        productReviews.sort((a, b) => {
+          const dateA = a.createdAt?.toMillis
+            ? a.createdAt.toMillis()
+            : 0
+
+          const dateB = b.createdAt?.toMillis
+            ? b.createdAt.toMillis()
+            : 0
+
+          return dateB - dateA
+        })
+
+        setReviews(productReviews)
+        setReviewsLoading(false)
+      },
+      (error) => {
+        console.error('Reviews loading error:', error)
+        setReviewError('Unable to load reviews. Please try again.')
+        setReviewsLoading(false)
+      }
+    )
+
+    return () => unsubscribe()
+  }, [selectedProduct])
+
+  // Submit Customer Review
+  const handleSubmitReview = async (event) => {
+    event.preventDefault()
+
+    if (!selectedProduct || reviewSubmitting) return
+
+    const cleanName = reviewName.trim()
+    const cleanComment = reviewComment.trim()
+
+    if (!cleanName || cleanName.length > 40) {
+      setReviewError('Please enter a name (maximum 40 characters).')
+      return
+    }
+
+    if (!cleanComment || cleanComment.length > 500) {
+      setReviewError('Review must be between 1 and 500 characters.')
+      return
+    }
+
+    if (
+      !Number.isInteger(reviewRating) ||
+      reviewRating < 1 ||
+      reviewRating > 5
+    ) {
+      setReviewError('Please select a valid star rating.')
+      return
+    }
+
+    setReviewSubmitting(true)
+    setReviewError('')
+    setReviewSuccess('')
+
+    try {
+      await addDoc(collection(db, 'reviews'), {
+        productId: String(selectedProduct.id),
+        customerName: cleanName,
+        rating: reviewRating,
+        comment: cleanComment,
+        createdAt: serverTimestamp()
+      })
+
+      setReviewName('')
+      setReviewComment('')
+      setReviewRating(5)
+      setReviewSuccess('Thank you! Your review has been submitted.')
+    } catch (error) {
+      console.error('Review submission error:', error)
+
+      setReviewError(
+        'Your review could not be submitted. Please try again.'
+      )
+    } finally {
+      setReviewSubmitting(false)
+    }
+  }
+
+  // Review Rating Calculations
+  const averageRating = reviews.length
+    ? reviews.reduce(
+        (sum, review) => sum + Number(review.rating || 0),
+        0
+      ) / reviews.length
+    : 0
+
+  const renderStars = (rating) => (
+    <span
+      className="review-stars"
+      aria-label={`${rating} out of 5 stars`}
+    >
+      {'★'.repeat(
+        Math.max(0, Math.min(5, Math.round(rating)))
+      )}
+      {'☆'.repeat(
+        5 - Math.max(0, Math.min(5, Math.round(rating)))
+      )}
+    </span>
+  )
+
   // Cart Calculations
   const totalItems = cart.reduce(
     (sum, item) => sum + item.quantity,
@@ -566,6 +739,7 @@ function App() {
 
       setShowCart(false)
       setShowOrderModal(false)
+      setSelectedProduct(null)
     }
 
     window.addEventListener('hashchange', handleHashChange)
@@ -575,14 +749,25 @@ function App() {
     }
   }, [])
 
-  // Close Popups with Escape Key
+  // Close Popups with Escape Key and Lock Background Scrolling
   useEffect(() => {
-    if (!showCart && !showOrderModal) return
+    const anyPopupOpen =
+      showCart || showOrderModal || Boolean(selectedProduct)
+
+    if (!anyPopupOpen) {
+      document.body.style.overflow = ''
+      return
+    }
 
     const handleEscape = (event) => {
       if (event.key === 'Escape') {
-        setShowCart(false)
-        setShowOrderModal(false)
+        if (showOrderModal) {
+          handleCloseOrderModal()
+        } else if (selectedProduct) {
+          setSelectedProduct(null)
+        } else {
+          setShowCart(false)
+        }
       }
     }
 
@@ -593,7 +778,7 @@ function App() {
       document.body.style.overflow = ''
       window.removeEventListener('keydown', handleEscape)
     }
-  }, [showCart, showOrderModal])
+  }, [showCart, showOrderModal, selectedProduct, orderSubmitting])
 
   // Add Product to Cart
   const handleAddToCart = (product) => {
@@ -660,6 +845,7 @@ function App() {
       }
     ])
 
+    setSelectedProduct(null)
     setShowCart(false)
     setShowOrderModal(true)
   }
@@ -668,7 +854,10 @@ function App() {
   const handleBuyAll = () => {
     if (cart.length === 0) return
 
-    setOrderItems(cart.map((product) => ({ ...product })))
+    setOrderItems(
+      cart.map((product) => ({ ...product }))
+    )
+
     setShowCart(false)
     setShowOrderModal(true)
   }
@@ -701,7 +890,6 @@ function App() {
       return
     }
 
-    // Open a blank tab during the user click to avoid popup blocking
     const whatsappWindow = window.open('about:blank', '_blank')
 
     setOrderSubmitting(true)
@@ -713,7 +901,8 @@ function App() {
         brand: product.brand || '',
         price: Number(product.price),
         quantity: Number(product.quantity),
-        itemTotal: Number(product.price) * Number(product.quantity)
+        itemTotal:
+          Number(product.price) * Number(product.quantity)
       }))
 
       const totalQuantity = orderItems.reduce(
@@ -726,7 +915,6 @@ function App() {
         0
       )
 
-      // Save customer order in Firestore
       await addDoc(collection(db, 'orders'), {
         customerName: cleanName,
         customerPhone: cleanPhone,
@@ -739,13 +927,15 @@ function App() {
         createdAt: serverTimestamp()
       })
 
-      const productDetails = orderItems.map((product, index) => {
-        return `${index + 1}. ${product.name}
+      const productDetails = orderItems
+        .map((product, index) => {
+          return `${index + 1}. ${product.name}
 Brand: ${product.brand}
 Price: Rs. ${Number(product.price).toLocaleString()}
 Quantity: ${product.quantity}
 Item Total: Rs. ${(product.price * product.quantity).toLocaleString()}`
-      }).join('\n\n')
+        })
+        .join('\n\n')
 
       const message = `Assalam-o-Alaikum!
 
@@ -783,7 +973,9 @@ Thank you!`
       const orderedIds = orderItems.map((item) => item.id)
 
       setCart((previous) =>
-        previous.filter((item) => !orderedIds.includes(item.id))
+        previous.filter(
+          (item) => !orderedIds.includes(item.id)
+        )
       )
 
       setShowOrderModal(false)
@@ -811,6 +1003,7 @@ Thank you!`
     setCurrentPage('home')
     setSelectedCategory(null)
     setShowCart(false)
+    setSelectedProduct(null)
 
     if (window.location.hash === '#/admin') {
       window.history.replaceState(
@@ -828,6 +1021,7 @@ Thank you!`
     setSelectedCategory(category)
     setCurrentPage('category')
     setShowCart(false)
+    setSelectedProduct(null)
 
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -837,6 +1031,7 @@ Thank you!`
     setCurrentPage(page)
     setSelectedCategory(null)
     setShowCart(false)
+    setSelectedProduct(null)
 
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -845,35 +1040,33 @@ Thank you!`
   const renderProductCard = (product) => (
     <article className="product-card" key={product.id}>
       <div className="product-image-box">
-        <img src={product.image} alt={product.name} />
+        <button
+          type="button"
+          className="product-image-trigger"
+          onClick={() => setSelectedProduct(product)}
+          aria-label={`View details for ${product.name}`}
+        >
+          <img
+            src={product.image}
+            alt={product.name}
+          />
+        </button>
       </div>
 
       <div className="product-info">
-        <h3>{product.name}</h3>
+        <h3>
+          <button
+            type="button"
+            className="product-title-trigger"
+            onClick={() => setSelectedProduct(product)}
+          >
+            {product.name}
+          </button>
+        </h3>
 
         <p className="product-price">
           Rs. {Number(product.price).toLocaleString()}
         </p>
-
-        <p>Brand: {product.brand}</p>
-        <p>{product.description}</p>
-
-        <div className="product-actions">
-          <button
-            type="button"
-            onClick={() => handleAddToCart(product)}
-          >
-            Add To Cart
-          </button>
-
-          <button
-            type="button"
-            className="buy-now-button"
-            onClick={() => handleBuyNow(product)}
-          >
-            Buy Now
-          </button>
-        </div>
       </div>
     </article>
   )
@@ -887,10 +1080,18 @@ Thank you!`
     return (
       <section
         className="category-section"
-        id={category.toLowerCase().replaceAll(' ', '-').replaceAll('&', 'and')}
+        id={category
+          .toLowerCase()
+          .replaceAll(' ', '-')
+          .replaceAll('&', 'and')}
         key={category}
       >
-        <div className="category-heading">
+        <div
+          className="category-heading category-heading-banner"
+          style={{
+            backgroundImage: `linear-gradient(90deg, rgba(8, 13, 26, 0.92), rgba(8, 13, 26, 0.48)), url("${categoryBannerImages[category] || ''}")`
+          }}
+        >
           <h2>{category}</h2>
 
           <button
@@ -906,7 +1107,9 @@ Thank you!`
             {categoryProducts.map(renderProductCard)}
           </div>
         ) : (
-          <p className="no-products">Products Coming Soon...</p>
+          <p className="no-products">
+            Products Coming Soon...
+          </p>
         )}
       </section>
     )
@@ -928,7 +1131,10 @@ Thank you!`
     if (!currentUser || currentUser.uid !== ADMIN_UID) {
       return (
         <div style={loginPageStyle}>
-          <form onSubmit={handleAdminLogin} style={loginCardStyle}>
+          <form
+            onSubmit={handleAdminLogin}
+            style={loginCardStyle}
+          >
             <h1 style={{ marginBottom: '8px' }}>
               All In One Store
             </h1>
@@ -941,24 +1147,32 @@ Thank you!`
               Sign in to access your Admin Panel.
             </p>
 
-            <label style={loginLabelStyle}>Email Address</label>
+            <label style={loginLabelStyle}>
+              Email Address
+            </label>
 
             <input
               type="email"
               value={loginEmail}
-              onChange={(event) => setLoginEmail(event.target.value)}
+              onChange={(event) =>
+                setLoginEmail(event.target.value)
+              }
               placeholder="Enter admin email"
               autoComplete="username"
               required
               style={loginInputStyle}
             />
 
-            <label style={loginLabelStyle}>Password</label>
+            <label style={loginLabelStyle}>
+              Password
+            </label>
 
             <input
               type="password"
               value={loginPassword}
-              onChange={(event) => setLoginPassword(event.target.value)}
+              onChange={(event) =>
+                setLoginPassword(event.target.value)
+              }
               placeholder="Enter admin password"
               autoComplete="current-password"
               required
@@ -966,7 +1180,9 @@ Thank you!`
             />
 
             {loginError && (
-              <p style={loginErrorStyle}>{loginError}</p>
+              <p style={loginErrorStyle}>
+                {loginError}
+              </p>
             )}
 
             <button
@@ -1020,7 +1236,10 @@ Thank you!`
         {/* HOME PAGE */}
         {currentPage === 'home' && (
           <>
-            <section id="home" className="hero-section">
+            <section
+              id="home"
+              className="hero-section"
+            >
               <div className="hero-content">
                 <h1 className="animated-title">
                   <span>Welcome</span>{' '}
@@ -1064,7 +1283,10 @@ Thank you!`
               if (categoryProducts.length === 0) return null
 
               return (
-                <section className="category-section" key={category}>
+                <section
+                  className="category-section"
+                  key={category}
+                >
                   <div className="category-heading">
                     <h2>{category}</h2>
 
@@ -1084,7 +1306,9 @@ Thank you!`
             })}
 
             {products.length === 0 && (
-              <p className="no-products">No products available.</p>
+              <p className="no-products">
+                No products available.
+              </p>
             )}
           </section>
         )}
@@ -1092,18 +1316,25 @@ Thank you!`
         {/* SINGLE CATEGORY */}
         {currentPage === 'category' && (
           <section className="category-page">
-            <h1>{selectedCategory || 'Category'}</h1>
+            <h1>
+              {selectedCategory || 'Category'}
+            </h1>
 
             <div className="products-container">
               {products
-                .filter((product) => product.category === selectedCategory)
+                .filter(
+                  (product) =>
+                    product.category === selectedCategory
+                )
                 .map(renderProductCard)}
             </div>
 
             {products.filter(
               (product) => product.category === selectedCategory
             ).length === 0 && (
-              <p className="no-products">Products Coming Soon...</p>
+              <p className="no-products">
+                Products Coming Soon...
+              </p>
             )}
 
             <button
@@ -1118,7 +1349,10 @@ Thank you!`
 
         {/* ABOUT */}
         {currentPage === 'about' && (
-          <section className="about-section" id="about">
+          <section
+            className="about-section"
+            id="about"
+          >
             <h1>About All In One Store</h1>
 
             <p>
@@ -1137,7 +1371,10 @@ Thank you!`
 
         {/* CONTACT */}
         {currentPage === 'contact' && (
-          <section className="contact-section" id="contact">
+          <section
+            className="contact-section"
+            id="contact"
+          >
             <h1>Contact Us</h1>
 
             <p>
@@ -1163,6 +1400,7 @@ Thank you!`
         <div className="footer-content">
           <div className="footer-column">
             <h2>All In One Store</h2>
+
             <p>
               Your one-stop destination for quality products
               at affordable prices.
@@ -1171,10 +1409,22 @@ Thank you!`
 
           <div className="footer-column">
             <h3>Quick Links</h3>
-            <button onClick={openHome}>Home</button>
-            <button onClick={() => openPage('products')}>Products</button>
-            <button onClick={() => openPage('about')}>About</button>
-            <button onClick={() => openPage('contact')}>Contact</button>
+
+            <button onClick={openHome}>
+              Home
+            </button>
+
+            <button onClick={() => openPage('products')}>
+              Products
+            </button>
+
+            <button onClick={() => openPage('about')}>
+              About
+            </button>
+
+            <button onClick={() => openPage('contact')}>
+              Contact
+            </button>
           </div>
 
           <div className="footer-column">
@@ -1204,9 +1454,248 @@ Thank you!`
         </div>
 
         <div className="footer-bottom">
-          <p>© 2026 All In One Store. All Rights Reserved.</p>
+          <p>
+            © 2026 All In One Store. All Rights Reserved.
+          </p>
         </div>
       </footer>
+
+      {/* PRODUCT DETAILS POPUP */}
+      {selectedProduct && (
+        <div
+          className="product-details-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setSelectedProduct(null)
+            }
+          }}
+        >
+          <section
+            className="product-details-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="product-details-title"
+          >
+            <div className="product-details-header">
+              <h2>Product Details</h2>
+
+              <button
+                type="button"
+                className="product-details-close"
+                onClick={() => setSelectedProduct(null)}
+                aria-label="Close product details"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="product-details-main">
+              <div className="product-details-image-box">
+                <img
+                  src={selectedProduct.image}
+                  alt={selectedProduct.name}
+                />
+              </div>
+
+              <div className="product-details-info">
+                <h2 id="product-details-title">
+                  {selectedProduct.name}
+                </h2>
+
+                <p className="product-details-price">
+                  Rs. {Number(selectedProduct.price).toLocaleString()}
+                </p>
+
+                {selectedProduct.brand && (
+                  <p className="product-details-brand">
+                    Brand: {selectedProduct.brand}
+                  </p>
+                )}
+
+                <h3>Description</h3>
+
+                <p className="product-details-description">
+                  {selectedProduct.description ||
+                    'No product description is available.'}
+                </p>
+
+                <div className="product-details-actions">
+                  <button
+                    type="button"
+                    className="details-add-cart-button"
+                    onClick={() => {
+                      handleAddToCart(selectedProduct)
+                      setSelectedProduct(null)
+                    }}
+                  >
+                    Add To Cart
+                  </button>
+
+                  <button
+                    type="button"
+                    className="details-buy-now-button"
+                    onClick={() => handleBuyNow(selectedProduct)}
+                  >
+                    Buy Now
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* CUSTOMER REVIEWS */}
+            <div className="product-review-section">
+              <div className="review-section-heading">
+                <h2>Customer Reviews</h2>
+
+                <div className="review-average">
+                  {reviews.length > 0 ? (
+                    <>
+                      {renderStars(averageRating)}
+
+                      <strong>
+                        {averageRating.toFixed(1)} / 5
+                      </strong>
+
+                      <span>
+                        ({reviews.length} reviews)
+                      </span>
+                    </>
+                  ) : (
+                    <span>No reviews yet</span>
+                  )}
+                </div>
+              </div>
+
+              <form
+                className="review-form"
+                onSubmit={handleSubmitReview}
+              >
+                <h3>Write a Review</h3>
+
+                <label htmlFor="review-name">
+                  Your Name
+                </label>
+
+                <input
+                  id="review-name"
+                  type="text"
+                  value={reviewName}
+                  onChange={(event) =>
+                    setReviewName(event.target.value)
+                  }
+                  placeholder="Enter your name"
+                  maxLength={40}
+                  required
+                  disabled={reviewSubmitting}
+                />
+
+                <label>
+                  Your Rating
+                </label>
+
+                <div className="review-rating-picker">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      type="button"
+                      key={star}
+                      className={
+                        star <= reviewRating
+                          ? 'rating-star active'
+                          : 'rating-star'
+                      }
+                      onClick={() => setReviewRating(star)}
+                      aria-label={`Rate ${star} out of 5`}
+                      disabled={reviewSubmitting}
+                    >
+                      ★
+                    </button>
+                  ))}
+                </div>
+
+                <label htmlFor="review-comment">
+                  Your Review
+                </label>
+
+                <textarea
+                  id="review-comment"
+                  value={reviewComment}
+                  onChange={(event) =>
+                    setReviewComment(event.target.value)
+                  }
+                  placeholder="Share your experience with this product..."
+                  rows={4}
+                  maxLength={500}
+                  required
+                  disabled={reviewSubmitting}
+                />
+
+                <div className="review-character-count">
+                  {reviewComment.length}/500
+                </div>
+
+                {reviewError && (
+                  <p className="review-error">
+                    {reviewError}
+                  </p>
+                )}
+
+                {reviewSuccess && (
+                  <p className="review-success">
+                    {reviewSuccess}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  className="review-submit-button"
+                  disabled={reviewSubmitting}
+                >
+                  {reviewSubmitting
+                    ? 'Submitting...'
+                    : 'Submit Review'}
+                </button>
+              </form>
+
+              <div className="review-list">
+                <h3>What Customers Say</h3>
+
+                {reviewsLoading ? (
+                  <p className="reviews-empty">
+                    Loading reviews...
+                  </p>
+                ) : reviews.length === 0 ? (
+                  <p className="reviews-empty">
+                    No customer reviews yet. Be the first to review this product.
+                  </p>
+                ) : (
+                  reviews.map((review) => (
+                    <article
+                      className="customer-review"
+                      key={review.id}
+                    >
+                      <div className="customer-review-header">
+                        <strong>
+                          {review.customerName}
+                        </strong>
+
+                        {renderStars(review.rating)}
+                      </div>
+
+                      <p>{review.comment}</p>
+
+                      <span className="review-date">
+                        {review.createdAt?.toDate
+                          ? review.createdAt.toDate().toLocaleDateString()
+                          : 'Recently submitted'}
+                      </span>
+                    </article>
+                  ))
+                )}
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
 
       {/* SHOPPING CART */}
       {showCart && (
@@ -1238,12 +1727,17 @@ Thank you!`
             </div>
 
             {cart.length === 0 ? (
-              <p className="empty-cart">Your Cart Is Empty</p>
+              <p className="empty-cart">
+                Your Cart Is Empty
+              </p>
             ) : (
               <>
                 <div className="cart-products">
                   {cart.map((product) => (
-                    <div className="cart-product" key={product.id}>
+                    <div
+                      className="cart-product"
+                      key={product.id}
+                    >
                       <div className="cart-image-box">
                         <img
                           className="cart-product-image"
@@ -1293,6 +1787,7 @@ Thank you!`
 
                         <div className="item-total-box">
                           <span>Item Total</span>
+
                           <strong>
                             Rs. {(product.price * product.quantity).toLocaleString()}
                           </strong>
@@ -1317,6 +1812,7 @@ Thank you!`
 
                   <div className="summary-grand-total">
                     <span>Grand Total</span>
+
                     <strong>
                       Rs. {totalPrice.toLocaleString()}
                     </strong>
@@ -1362,8 +1858,13 @@ Thank you!`
           >
             <div className="order-modal-header">
               <div>
-                <h2 id="order-modal-title">Complete Your Order</h2>
-                <p>Enter your details to continue on WhatsApp.</p>
+                <h2 id="order-modal-title">
+                  Complete Your Order
+                </h2>
+
+                <p>
+                  Enter your details to continue on WhatsApp.
+                </p>
               </div>
 
               <button
@@ -1377,16 +1878,23 @@ Thank you!`
               </button>
             </div>
 
-            <form className="order-form" onSubmit={handleSubmitOrder}>
+            <form
+              className="order-form"
+              onSubmit={handleSubmitOrder}
+            >
               <div className="order-input-group">
-                <label htmlFor="customer-name">Customer Name</label>
+                <label htmlFor="customer-name">
+                  Customer Name
+                </label>
 
                 <input
                   id="customer-name"
                   type="text"
                   placeholder="Enter your full name"
                   value={customerName}
-                  onChange={(event) => setCustomerName(event.target.value)}
+                  onChange={(event) =>
+                    setCustomerName(event.target.value)
+                  }
                   required
                   maxLength={80}
                   disabled={orderSubmitting}
@@ -1394,14 +1902,18 @@ Thank you!`
               </div>
 
               <div className="order-input-group">
-                <label htmlFor="customer-phone">Contact Number</label>
+                <label htmlFor="customer-phone">
+                  Contact Number
+                </label>
 
                 <input
                   id="customer-phone"
                   type="tel"
                   placeholder="03XXXXXXXXX"
                   value={customerPhone}
-                  onChange={(event) => setCustomerPhone(event.target.value)}
+                  onChange={(event) =>
+                    setCustomerPhone(event.target.value)
+                  }
                   required
                   maxLength={20}
                   disabled={orderSubmitting}
@@ -1409,13 +1921,17 @@ Thank you!`
               </div>
 
               <div className="order-input-group">
-                <label htmlFor="customer-location">Full Location</label>
+                <label htmlFor="customer-location">
+                  Full Location
+                </label>
 
                 <textarea
                   id="customer-location"
                   placeholder="Enter your complete address and location"
                   value={customerLocation}
-                  onChange={(event) => setCustomerLocation(event.target.value)}
+                  onChange={(event) =>
+                    setCustomerLocation(event.target.value)
+                  }
                   required
                   rows={3}
                   maxLength={300}
@@ -1443,6 +1959,7 @@ Thank you!`
 
                 <div className="order-preview-total">
                   <span>Total Amount</span>
+
                   <strong>
                     Rs. {orderTotal.toLocaleString()}
                   </strong>
