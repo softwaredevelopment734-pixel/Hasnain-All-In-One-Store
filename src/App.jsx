@@ -110,30 +110,44 @@ function App() {
     window.location.hash === '#/admin' ? 'admin' : 'home'
   )
 
-  // Welcome Video
-  const [showWelcome, setShowWelcome] = useState(
-    () => window.location.hash !== '#/admin'
-  )
-
-  const [welcomeFading, setWelcomeFading] = useState(false)
-
-  // Welcome Video Timer
-  useEffect(() => {
-    if (!showWelcome) return
-
-    const fadeTimer = setTimeout(() => {
-      setWelcomeFading(true)
-    }, 5400)
-
-    const closeTimer = setTimeout(() => {
-      setShowWelcome(false)
-    }, 6000)
-
-    return () => {
-      clearTimeout(fadeTimer)
-      clearTimeout(closeTimer)
+  // Welcome Video and Animation
+  const [showWelcome, setShowWelcome] = useState(() => {
+    if (window.location.hash === '#/admin') {
+      return false
     }
-  }, [showWelcome])
+
+    const alreadyPlayed = sessionStorage.getItem(
+      'allInOneWelcomePlayed'
+    )
+
+    if (alreadyPlayed) {
+      return false
+    }
+
+    sessionStorage.setItem(
+      'allInOneWelcomePlayed',
+      'true'
+    )
+
+    return true
+  })
+
+  const [welcomeAnimationKey, setWelcomeAnimationKey] =
+    useState(0)
+
+  // Start Welcome Animation After Video
+  const handleWelcomeVideoEnd = () => {
+    setShowWelcome(false)
+
+    // Restart the existing hero animation
+    setWelcomeAnimationKey((previous) => previous + 1)
+  }
+
+  // Handle Video Loading Errors
+  const handleWelcomeVideoError = () => {
+    handleWelcomeVideoEnd()
+  }
+  
 
   // Authentication
   const [currentUser, setCurrentUser] = useState(null)
@@ -1321,18 +1335,16 @@ Thank you!`
 
   return (
     <>
-      {/* WELCOME VIDEO */}
+  {/* WELCOME VIDEO */}
       {showWelcome && (
-        <div
-          className={`welcome-video-overlay ${
-            welcomeFading ? 'welcome-video-fade' : ''
-          }`}
-        >
+        <div className="welcome-video-overlay">
           <video
             autoPlay
             muted
             playsInline
             preload="auto"
+            onEnded={handleWelcomeVideoEnd}
+            onError={handleWelcomeVideoError}
           >
             <source
               src="/welcome.mp4"
@@ -1362,7 +1374,10 @@ Thank you!`
               className="hero-section"
             >
               <div className="hero-content">
-                <h1 className="animated-title">
+                <h1
+                key={welcomeAnimationKey}
+                className="animated-title"
+                >
                   <span>Welcome</span>{' '}
                   <span>To</span>{' '}
                   <span>All</span>{' '}
