@@ -780,8 +780,79 @@ function App() {
     }
   }, [showCart, showOrderModal, selectedProduct, orderSubmitting])
 
+// Animate Product Image Towards Shopping Cart
+  const animateProductToCart = (product) => {
+    const productImage =
+      document.querySelector('.product-details-image-box img') ||
+      document.querySelector('.product-image-trigger img')
+
+    const cartIcon = document.querySelector('.cart-icon')
+
+    if (!productImage || !cartIcon) return
+
+    const imageRect = productImage.getBoundingClientRect()
+    const cartRect = cartIcon.getBoundingClientRect()
+
+    const flyingImage = document.createElement('img')
+
+    flyingImage.src = product.image
+    flyingImage.alt = ''
+    flyingImage.className = 'flying-cart-image'
+
+    Object.assign(flyingImage.style, {
+      position: 'fixed',
+      left: `${imageRect.left}px`,
+      top: `${imageRect.top}px`,
+      width: `${imageRect.width}px`,
+      height: `${imageRect.height}px`,
+      objectFit: 'contain',
+      zIndex: '99999',
+      pointerEvents: 'none',
+      borderRadius: '12px'
+    })
+
+    document.body.appendChild(flyingImage)
+
+    const moveX =
+      cartRect.left + cartRect.width / 2 -
+      (imageRect.left + imageRect.width / 2)
+
+    const moveY =
+      cartRect.top + cartRect.height / 2 -
+      (imageRect.top + imageRect.height / 2)
+
+    const animation = flyingImage.animate(
+      [
+        {
+          transform: 'translate(0, 0) scale(1)',
+          opacity: 1
+        },
+        {
+          transform: `translate(${moveX}px, ${moveY}px) scale(0.15)`,
+          opacity: 0.3
+        }
+      ],
+      {
+        duration: 750,
+        easing: 'cubic-bezier(0.45, 0, 0.55, 1)',
+        fill: 'forwards'
+      }
+    )
+
+    cartIcon.classList.remove('cart-bounce')
+    void cartIcon.offsetWidth
+    cartIcon.classList.add('cart-bounce')
+
+    animation.onfinish = () => {
+      flyingImage.remove()
+      cartIcon.classList.remove('cart-bounce')
+    }
+  }
+
   // Add Product to Cart
   const handleAddToCart = (product) => {
+    animateProductToCart(product)
+
     setCart((previous) => {
       const existing = previous.find(
         (item) => item.id === product.id
