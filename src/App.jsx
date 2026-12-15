@@ -110,6 +110,31 @@ function App() {
     window.location.hash === '#/admin' ? 'admin' : 'home'
   )
 
+  // Welcome Video
+  const [showWelcome, setShowWelcome] = useState(
+    () => window.location.hash !== '#/admin'
+  )
+
+  const [welcomeFading, setWelcomeFading] = useState(false)
+
+  // Welcome Video Timer
+  useEffect(() => {
+    if (!showWelcome) return
+
+    const fadeTimer = setTimeout(() => {
+      setWelcomeFading(true)
+    }, 5400)
+
+    const closeTimer = setTimeout(() => {
+      setShowWelcome(false)
+    }, 6000)
+
+    return () => {
+      clearTimeout(fadeTimer)
+      clearTimeout(closeTimer)
+    }
+  }, [showWelcome])
+
   // Authentication
   const [currentUser, setCurrentUser] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
@@ -733,9 +758,13 @@ function App() {
   // Detect Admin URL Changes
   useEffect(() => {
     const handleHashChange = () => {
-      setCurrentPage(
-        window.location.hash === '#/admin' ? 'admin' : 'home'
-      )
+      const isAdminPage = window.location.hash === '#/admin'
+
+      setCurrentPage(isAdminPage ? 'admin' : 'home')
+
+      if (isAdminPage) {
+        setShowWelcome(false)
+      }
 
       setShowCart(false)
       setShowOrderModal(false)
@@ -780,7 +809,7 @@ function App() {
     }
   }, [showCart, showOrderModal, selectedProduct, orderSubmitting])
 
-// Animate Product Image Towards Shopping Cart
+  // Animate Product Image Towards Shopping Cart
   const animateProductToCart = (product) => {
     const productImage =
       document.querySelector('.product-details-image-box img') ||
@@ -1292,6 +1321,27 @@ Thank you!`
 
   return (
     <>
+      {/* WELCOME VIDEO */}
+      {showWelcome && (
+        <div
+          className={`welcome-video-overlay ${
+            welcomeFading ? 'welcome-video-fade' : ''
+          }`}
+        >
+          <video
+            autoPlay
+            muted
+            playsInline
+            preload="auto"
+          >
+            <source
+              src="/welcome.mp4"
+              type="video/mp4"
+            />
+          </video>
+        </div>
+      )}
+
       <Navbar
         totalItems={totalItems}
         onCartClick={() => setShowCart(true)}
