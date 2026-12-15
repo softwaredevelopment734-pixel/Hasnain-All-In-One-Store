@@ -2730,7 +2730,6 @@ main {
     object-position: center;
   }
 }
-/* Mobile Welcome Video Fix */
 @media (max-width: 768px) {
   .welcome-video-overlay {
     width: 100%;
@@ -2742,7 +2741,7 @@ main {
   .welcome-video-overlay video {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
     object-position: center;
   }
 }
